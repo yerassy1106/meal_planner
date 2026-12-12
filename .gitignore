@@ -48,3 +48,7 @@ app.*.map.json
 .widget_preview/
 
 code_snapshot.txt
+
+hs_err_pid*.log
+
+code_snapshot.txt
