@@ -1,0 +1,2883 @@
+﻿// FILE: lib\app.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_navigator.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_form_screen.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_screen.dart';
+import 'package:meal_planner/features/profile/about_screen.dart';
+import 'package:meal_planner/features/profile/auth_gate.dart';
+import 'package:meal_planner/features/profile/profile_screen.dart';
+import 'package:meal_planner/features/profile/settings_notifier.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_detail_screen.dart';
+import 'package:meal_planner/features/today/today_screen.dart';
+import 'package:provider/provider.dart';
+
+class MealPlannerApp extends StatelessWidget {
+  const MealPlannerApp({super.key});
+
+  Route<dynamic>? _onGenerateRoute(RouteSettings settings) {
+    switch (settings.name) {
+      case AppRoutes.recipeDetail:
+        final recipe = settings.arguments;
+        if (recipe is! Recipe) return null;
+        return MaterialPageRoute<void>(
+          builder: (_) => RecipeDetailScreen(recipe: recipe),
+          settings: settings,
+        );
+      case AppRoutes.mealPlan:
+        return MaterialPageRoute<void>(
+          builder: (_) => const MealPlanScreen(),
+          settings: settings,
+        );
+      case AppRoutes.mealPlanForm:
+        final args = settings.arguments;
+        return MaterialPageRoute<MealPlanEntry>(
+          builder: (_) => MealPlanFormScreen(
+            entry: args is MealPlanEntry ? args : null,
+            recipeId: args is Recipe ? args.id : null,
+            recipeName: args is Recipe ? args.name : null,
+          ),
+          settings: settings,
+        );
+      case AppRoutes.today:
+        return MaterialPageRoute<void>(
+          builder: (_) => const TodayScreen(),
+          settings: settings,
+        );
+      case AppRoutes.profile:
+        return MaterialPageRoute<void>(
+          builder: (_) => const ProfileScreen(),
+          settings: settings,
+        );
+      case AppRoutes.about:
+        return MaterialPageRoute<void>(
+          builder: (_) => const AboutScreen(),
+          settings: settings,
+        );
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = context.watch<SettingsNotifier>().themeMode;
+    return MaterialApp(
+      title: 'Meal Planner',
+      navigatorKey: appNavigatorKey,
+      theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
+      darkTheme: ThemeData(
+        colorSchemeSeed: Colors.green,
+        brightness: Brightness.dark,
+        useMaterial3: true,
+      ),
+      themeMode: mode,
+      home: const AuthGate(),
+      onGenerateRoute: _onGenerateRoute,
+    );
+  }
+}
+
+// FILE: lib\main.dart
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:meal_planner/app.dart';
+import 'package:meal_planner/core/api/api_client.dart';
+import 'package:meal_planner/core/app_navigator.dart';
+import 'package:meal_planner/core/env.dart';
+import 'package:meal_planner/core/storage/cache_store.dart';
+import 'package:meal_planner/core/storage/file_cache_store.dart';
+import 'package:meal_planner/core/storage/memory_cache_store.dart';
+import 'package:meal_planner/core/storage/file_photo_store.dart';
+import 'package:meal_planner/core/storage/memory_photo_store.dart';
+import 'package:meal_planner/core/storage/memory_token_storage.dart';
+import 'package:meal_planner/core/storage/photo_store.dart';
+import 'package:meal_planner/core/storage/secure_token_storage.dart';
+import 'package:meal_planner/core/storage/token_storage.dart';
+import 'package:meal_planner/features/meal_plan/fake_meal_plan_repository.dart';
+import 'package:meal_planner/features/meal_plan/http_meal_plan_repository.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_notifier.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_repository.dart';
+import 'package:meal_planner/features/profile/auth_notifier.dart';
+import 'package:meal_planner/features/profile/fake_auth_repository.dart';
+import 'package:meal_planner/features/profile/profile_photo_notifier.dart';
+import 'package:meal_planner/features/profile/settings_notifier.dart';
+import 'package:meal_planner/features/recipes/fake_recipe_repository.dart';
+import 'package:meal_planner/features/recipes/http_recipe_repository.dart';
+import 'package:meal_planner/features/recipes/recipe_repository.dart';
+import 'package:meal_planner/features/recipes/recipes_notifier.dart';
+import 'package:meal_planner/features/today/today_notifier.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<void> _signOut(AuthNotifier auth) async {
+  await auth.logout();
+  appNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  final TokenStorage storage =
+      Env.useFakes ? MemoryTokenStorage() : SecureTokenStorage();
+  // Р’ web РЅРµС‚ РїР°РїРєРё РґРѕРєСѓРјРµРЅС‚РѕРІ: РєСЌС€ Р¶РёРІС‘С‚ РІ РїР°РјСЏС‚Рё. РќР° С‚РµР»РµС„РѕРЅРµ СЌС‚Рѕ С„Р°Р№Р».
+  final CacheStore cache = kIsWeb ? MemoryCacheStore() : FileCacheStore();
+  final PhotoStore photos =
+      kIsWeb ? MemoryPhotoStore() : FilePhotoStore(prefs);
+  final auth = AuthNotifier(FakeAuthRepository(), storage, prefs);
+  unawaited(auth.restore());
+  final RecipeRepository recipes = Env.useFakes
+      ? FakeRecipeRepository(stale: Env.fakeOffline)
+      : HttpRecipeRepository(ApiClient(host: Env.mealDbHost), cache);
+  final MealPlanRepository plan = Env.useFakes
+      ? FakeMealPlanRepository()
+      : HttpMealPlanRepository(
+          ApiClient(
+            host: Env.mockApiHost,
+            tokens: storage,
+            onUnauthorized: () => unawaited(_signOut(auth)),
+          ),
+        );
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: auth),
+        ChangeNotifierProvider(create: (_) => SettingsNotifier(prefs)),
+        ChangeNotifierProvider(
+          create: (_) => ProfilePhotoNotifier(photos)..restore(),
+        ),
+        ChangeNotifierProvider(create: (_) => RecipesNotifier(recipes)),
+        ChangeNotifierProvider(create: (_) => MealPlanNotifier(plan)..load()),
+        ChangeNotifierProvider(create: (_) => TodayNotifier(plan, recipes)),
+      ],
+      child: const MealPlannerApp(),
+    ),
+  );
+}
+
+// FILE: lib\core\app_navigator.dart
+import 'package:flutter/material.dart';
+
+/// РќСѓР¶РµРЅ, С‡С‚РѕР±С‹ РІРµСЂРЅСѓС‚СЊСЃСЏ РЅР° РїРµСЂРІС‹Р№ СЌРєСЂР°РЅ РїСЂРё 401 РІРЅРµ РґРµСЂРµРІР° РІРёРґР¶РµС‚РѕРІ.
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
+// FILE: lib\core\app_routes.dart
+class AppRoutes {
+  const AppRoutes._();
+
+  static const recipes = '/';
+  static const recipeDetail = '/recipe';
+  static const mealPlan = '/plan';
+  static const mealPlanForm = '/plan/new';
+  static const profile = '/profile';
+  static const about = '/about';
+  static const today = '/today';
+}
+
+// FILE: lib\core\env.dart
+class Env {
+  const Env._();
+
+  static const useFakes = bool.fromEnvironment('USE_FAKES');
+  static const fakeOffline = bool.fromEnvironment('FAKE_OFFLINE');
+  static const mealDbHost = String.fromEnvironment(
+    'MEALDB_HOST',
+    defaultValue: 'www.themealdb.com',
+  );
+  static const mockApiHost = String.fromEnvironment(
+    'MOCKAPI_HOST',
+    defaultValue: '6b18ff19024dcaf4a4c1b105.mockapi.io',
+  );
+  static const appVersion = String.fromEnvironment(
+    'APP_VERSION',
+    defaultValue: '1.0.0',
+  );
+}
+
+// FILE: lib\core\api\api_client.dart
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/storage/token_storage.dart';
+
+class ApiClient {
+  ApiClient({
+    required this.host,
+    http.Client? client,
+    this._tokens,
+    this._onUnauthorized,
+  }) : _client = client ?? http.Client();
+
+  final String host;
+  final http.Client _client;
+  final TokenStorage? _tokens;
+  final VoidCallback? _onUnauthorized;
+
+  static const _jsonHeaders = {'Content-Type': 'application/json'};
+
+  Future<dynamic> getJson(String path, {Map<String, String>? query}) {
+    final uri = Uri.https(host, path, query);
+    return _run('GET', uri, (h) => _client.get(uri, headers: h));
+  }
+
+  Future<dynamic> postJson(String path, Map<String, dynamic> body) {
+    final uri = Uri.https(host, path);
+    return _run(
+      'POST',
+      uri,
+      (h) => _client.post(
+        uri,
+        headers: {...h, ..._jsonHeaders},
+        body: jsonEncode(body),
+      ),
+    );
+  }
+
+  Future<dynamic> putJson(String path, Map<String, dynamic> body) {
+    final uri = Uri.https(host, path);
+    return _run(
+      'PUT',
+      uri,
+      (h) => _client.put(
+        uri,
+        headers: {...h, ..._jsonHeaders},
+        body: jsonEncode(body),
+      ),
+    );
+  }
+
+  Future<void> delete(String path) async {
+    final uri = Uri.https(host, path);
+    await _run('DELETE', uri, (h) => _client.delete(uri, headers: h));
+  }
+
+  Future<dynamic> _run(
+    String method,
+    Uri uri,
+    Future<http.Response> Function(Map<String, String> headers) request,
+  ) async {
+    final response = await _send(method, uri, request);
+    _check(response);
+    return _decode(response);
+  }
+
+  Future<http.Response> _send(
+    String method,
+    Uri uri,
+    Future<http.Response> Function(Map<String, String> headers) request,
+  ) async {
+    final token = await _tokens?.read();
+    final headers = <String, String>{
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response =
+          await request(headers).timeout(const Duration(seconds: 10));
+      _logRequest(method, uri, response.statusCode, stopwatch);
+      return response;
+    } on SocketException {
+      throw const NoConnectionException();
+    } on TimeoutException {
+      throw const NoConnectionException('The server did not answer in time');
+    } on http.ClientException {
+      throw const NoConnectionException();
+    }
+  }
+
+  // РўРѕРєРµРЅ РІ Р»РѕРі РЅРµ РїРѕРїР°РґР°РµС‚: РїРёС€РµРј С‚РѕР»СЊРєРѕ РјРµС‚РѕРґ, РїСѓС‚СЊ Рё СЃС‚Р°С‚СѓСЃ.
+  void _logRequest(String method, Uri uri, int status, Stopwatch stopwatch) {
+    if (!kDebugMode) return;
+    log(
+      '$method ${uri.path} -> $status in ${stopwatch.elapsedMilliseconds} ms',
+      name: 'api',
+    );
+  }
+
+  void _check(http.Response response) {
+    final code = response.statusCode;
+    if (code == 401) {
+      _onUnauthorized?.call();
+      throw const UnauthorizedException();
+    }
+    if (code == 404) throw const NotFoundException();
+    if (code >= 400 && code < 500) throw BadRequestException('Error $code');
+    if (code >= 500) throw ServerException('Error $code');
+  }
+
+  dynamic _decode(http.Response response) {
+    if (response.bodyBytes.isEmpty) return null;
+    try {
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw const BadResponseException('The answer is not valid JSON');
+    }
+  }
+}
+
+// FILE: lib\core\api\api_exception.dart
+/// Р’СЃРµ РѕС€РёР±РєРё СЂР°Р±РѕС‚С‹ СЃ СЃРµСЂРІРµСЂРѕРј. РљР»Р°СЃСЃ sealed (В«Р·Р°РїРµС‡Р°С‚Р°РЅРЅС‹Р№В»):
+/// РІСЃРµ РµРіРѕ РїРѕРґРєР»Р°СЃСЃС‹ РѕР±СЏР·Р°РЅС‹ Р»РµР¶Р°С‚СЊ РІ СЌС‚РѕРј Р¶Рµ С„Р°Р№Р»Рµ, РїРѕСЌС‚РѕРјСѓ РєРѕРјРїРёР»СЏС‚РѕСЂ
+/// Р·РЅР°РµС‚ РїРѕР»РЅС‹Р№ СЃРїРёСЃРѕРє Рё Р·Р°СЃС‚Р°РІР»СЏРµС‚ СЌРєСЂР°РЅС‹ РѕР±СЂР°Р±РѕС‚Р°С‚СЊ РєР°Р¶РґС‹Р№ РІР°СЂРёР°РЅС‚.
+sealed class ApiException implements Exception {
+  const ApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// РќРµС‚ РёРЅС‚РµСЂРЅРµС‚Р° РёР»Рё СЃРµСЂРІРµСЂ РЅРµ РѕС‚РІРµС‚РёР» Р·Р° 10 СЃРµРєСѓРЅРґ.
+final class NoConnectionException extends ApiException {
+  const NoConnectionException([super.message = 'No connection']);
+}
+
+/// 401: РЅСѓР¶РЅРѕ РІРѕР№С‚Рё Р·Р°РЅРѕРІРѕ.
+final class UnauthorizedException extends ApiException {
+  const UnauthorizedException([super.message = 'Unauthorized']);
+}
+
+/// 404: С‚Р°РєРѕРіРѕ СЂРµСЃСѓСЂСЃР° РЅРµС‚.
+final class NotFoundException extends ApiException {
+  const NotFoundException([super.message = 'Not found']);
+}
+
+/// Р”СЂСѓРіРёРµ 4xx: СЃРµСЂРІРµСЂ РѕС‚РєР»РѕРЅРёР» РЅР°С€ Р·Р°РїСЂРѕСЃ.
+final class BadRequestException extends ApiException {
+  const BadRequestException([super.message = 'Bad request']);
+}
+
+/// 5xx: СЃРµСЂРІРµСЂ СЃР»РѕРјР°Р»СЃСЏ.
+final class ServerException extends ApiException {
+  const ServerException([super.message = 'Server error']);
+}
+
+/// РЎРµСЂРІРµСЂ РѕС‚РІРµС‚РёР», РЅРѕ РѕС‚РІРµС‚ РЅРµ С‚Р°РєРѕР№, РєР°Рє РјС‹ Р¶РґР°Р»Рё (РЅРµ JSON РёР»Рё РЅРµ С‚Рµ РїРѕР»СЏ).
+final class BadResponseException extends ApiException {
+  const BadResponseException([super.message = 'Bad response']);
+}
+
+// FILE: lib\core\storage\cache_store.dart
+/// Р“РґРµ Р»РµР¶РёС‚ РєСЌС€. Р РµРїРѕР·РёС‚РѕСЂРёР№ Р·РЅР°РµС‚ С‚РѕР»СЊРєРѕ СЌС‚РѕС‚ РёРЅС‚РµСЂС„РµР№СЃ.
+abstract interface class CacheStore {
+  Future<String?> read(String name);
+  Future<void> write(String name, String content);
+}
+
+// FILE: lib\core\storage\file_cache_store.dart
+import 'dart:io';
+
+import 'package:meal_planner/core/storage/cache_store.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// РљСЌС€ РІ С„Р°Р№Р»Рµ РІ РїР°РїРєРµ РґРѕРєСѓРјРµРЅС‚РѕРІ (РЅРµ РІРѕ РІСЂРµРјРµРЅРЅРѕР№: РѕРЅР° РјРѕР¶РµС‚ РѕС‡РёСЃС‚РёС‚СЊСЃСЏ).
+class FileCacheStore implements CacheStore {
+  Future<File> _file(String name) async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}${Platform.pathSeparator}$name');
+  }
+
+  @override
+  Future<String?> read(String name) async {
+    final file = await _file(name);
+    if (!await file.exists()) return null;
+    return file.readAsString();
+  }
+
+  @override
+  Future<void> write(String name, String content) async {
+    final file = await _file(name);
+    await file.writeAsString(content);
+  }
+}
+
+// FILE: lib\core\storage\file_photo_store.dart
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:meal_planner/core/storage/photo_store.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// image_picker РѕС‚РґР°С‘С‚ С„Р°Р№Р» РІРѕ РІСЂРµРјРµРЅРЅРѕР№ РїР°РїРєРµ (РµС‘ РјРѕР¶РµС‚ РѕС‡РёСЃС‚РёС‚СЊ СЃРёСЃС‚РµРјР°),
+/// РїРѕСЌС‚РѕРјСѓ РєРѕРїРёСЂСѓРµРј РІ РїР°РїРєСѓ РґРѕРєСѓРјРµРЅС‚РѕРІ, Р° РІ prefs С…СЂР°РЅРёРј С‚РѕР»СЊРєРѕ РїСѓС‚СЊ.
+class FilePhotoStore implements PhotoStore {
+  FilePhotoStore(this._prefs);
+
+  static const _key = 'profile_photo_path';
+  static const _fileName = 'profile_photo.jpg';
+
+  final SharedPreferences _prefs;
+
+  @override
+  Future<Uint8List?> load() async {
+    final path = _prefs.getString(_key);
+    if (path == null) return null;
+    final file = File(path);
+    if (!await file.exists()) return null;
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<void> save(XFile picked) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final path = '${dir.path}${Platform.pathSeparator}$_fileName';
+    await File(path).writeAsBytes(await picked.readAsBytes());
+    await _prefs.setString(_key, path);
+  }
+}
+
+// FILE: lib\core\storage\memory_cache_store.dart
+import 'package:meal_planner/core/storage/cache_store.dart';
+
+/// РљСЌС€ РІ РїР°РјСЏС‚Рё: РґР»СЏ web (С‚Р°Рј РЅРµС‚ РїР°РїРєРё РґРѕРєСѓРјРµРЅС‚РѕРІ) Рё РґР»СЏ С‚РµСЃС‚РѕРІ.
+class MemoryCacheStore implements CacheStore {
+  final _data = <String, String>{};
+
+  @override
+  Future<String?> read(String name) async => _data[name];
+
+  @override
+  Future<void> write(String name, String content) async {
+    _data[name] = content;
+  }
+}
+
+// FILE: lib\core\storage\memory_photo_store.dart
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:meal_planner/core/storage/photo_store.dart';
+
+/// Р¤РѕС‚Рѕ РІ РїР°РјСЏС‚Рё: РґР»СЏ web (С‚Р°Рј РЅРµС‚ РїР°РїРєРё РґРѕРєСѓРјРµРЅС‚РѕРІ) Рё РґР»СЏ С‚РµСЃС‚РѕРІ.
+class MemoryPhotoStore implements PhotoStore {
+  Uint8List? _bytes;
+
+  @override
+  Future<Uint8List?> load() async => _bytes;
+
+  @override
+  Future<void> save(XFile picked) async {
+    _bytes = await picked.readAsBytes();
+  }
+}
+
+// FILE: lib\core\storage\memory_token_storage.dart
+import 'package:meal_planner/core/storage/token_storage.dart';
+
+class MemoryTokenStorage implements TokenStorage {
+  String? _token;
+
+  @override
+  Future<String?> read() async => _token;
+
+  @override
+  Future<void> write(String token) async => _token = token;
+
+  @override
+  Future<void> clear() async => _token = null;
+}
+
+// FILE: lib\core\storage\photo_store.dart
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+
+/// Р“РґРµ С…СЂР°РЅРёС‚СЃСЏ С„РѕС‚Рѕ РїСЂРѕС„РёР»СЏ. Notifier Р·РЅР°РµС‚ С‚РѕР»СЊРєРѕ СЌС‚РѕС‚ РёРЅС‚РµСЂС„РµР№СЃ.
+abstract interface class PhotoStore {
+  Future<Uint8List?> load();
+  Future<void> save(XFile picked);
+}
+
+// FILE: lib\core\storage\secure_token_storage.dart
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:meal_planner/core/storage/token_storage.dart';
+
+class SecureTokenStorage implements TokenStorage {
+  SecureTokenStorage([FlutterSecureStorage? storage])
+      : _storage = storage ?? const FlutterSecureStorage();
+
+  static const _key = 'auth_token';
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read() => _storage.read(key: _key);
+
+  @override
+  Future<void> write(String token) => _storage.write(key: _key, value: token);
+
+  @override
+  Future<void> clear() => _storage.delete(key: _key);
+}
+
+// FILE: lib\core\storage\token_storage.dart
+abstract interface class TokenStorage {
+  Future<String?> read();
+  Future<void> write(String token);
+  Future<void> clear();
+}
+
+// FILE: lib\core\ui\breakpoints.dart
+/// Р“СЂР°РЅРёС†С‹ С€РёСЂРёРЅС‹ СЌРєСЂР°РЅР° РґР»СЏ Р°РґР°РїС‚РёРІРЅРѕР№ РІС‘СЂСЃС‚РєРё.
+class Breakpoints {
+  const Breakpoints._();
+
+  /// РћС‚ СЌС‚РѕР№ С€РёСЂРёРЅС‹ (РІ Р»РѕРіРёС‡РµСЃРєРёС… РїРёРєСЃРµР»СЏС…) СЌРєСЂР°РЅ СЃС‡РёС‚Р°РµС‚СЃСЏ С€РёСЂРѕРєРёРј.
+  static const wide = 600.0;
+}
+
+// FILE: lib\core\ui\empty_view.dart
+import 'package:flutter/material.dart';
+
+class EmptyView extends StatelessWidget {
+  const EmptyView({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    // РџСЂРѕРєСЂСѓС‚РєР°: РїСЂРё РєСЂСѓРїРЅРѕРј С€СЂРёС„С‚Рµ РёР»Рё РІ Р°Р»СЊР±РѕРјРЅРѕР№ РѕСЂРёРµРЅС‚Р°С†РёРё С‚РµРєСЃС‚
+    // РјРѕР¶РµС‚ РЅРµ РІР»РµР·С‚СЊ РїРѕ РІС‹СЃРѕС‚Рµ, Р° overflow РЅРµРґРѕРїСѓСЃС‚РёРј.
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.restaurant_menu, size: 48),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\core\ui\error_messages.dart
+import 'package:meal_planner/core/api/api_exception.dart';
+
+String messageFor(ApiException error) {
+  return switch (error) {
+    NoConnectionException() => 'No internet connection. Check your network.',
+    UnauthorizedException() => 'Please sign in again.',
+    NotFoundException() => 'We could not find what you asked for.',
+    BadRequestException() => 'The server rejected the request.',
+    ServerException() => 'The server has a problem. Try again later.',
+    BadResponseException() => 'The server sent something unexpected.',
+  };
+}
+
+// FILE: lib\core\ui\error_view.dart
+import 'package:flutter/material.dart';
+
+class ErrorView extends StatelessWidget {
+  const ErrorView({super.key, required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    // РџСЂРѕРєСЂСѓС‚РєР°: РїСЂРё РєСЂСѓРїРЅРѕРј С€СЂРёС„С‚Рµ С‚РµРєСЃС‚ Рё РєРЅРѕРїРєР° РЅРµ РІС‹Р»РµР·Р°СЋС‚ Р·Р° СЌРєСЂР°РЅ.
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, size: 48),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\core\ui\format_age.dart
+/// В«РЎРєРѕР»СЊРєРѕ РІСЂРµРјРµРЅРё РЅР°Р·Р°РґВ»: Р±РµР· РїР°РєРµС‚РѕРІ.
+String formatAge(DateTime saved, DateTime now) {
+  final diff = now.difference(saved);
+  if (diff.inMinutes < 1) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
+  if (diff.inHours < 24) return '${diff.inHours} h ago';
+  return '${diff.inDays} d ago';
+}
+
+// FILE: lib\core\ui\format_date.dart
+String formatDate(DateTime date) {
+  final day = date.day.toString().padLeft(2, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  return '$day.$month.${date.year}';
+}
+
+// FILE: lib\core\ui\gone_dialog.dart
+import 'package:flutter/material.dart';
+
+/// 404: Р·Р°РїРёСЃСЊ СѓРґР°Р»РёР»Рё (РЅР°РїСЂРёРјРµСЂ, РЅР° РґСЂСѓРіРѕРј СѓСЃС‚СЂРѕР№СЃС‚РІРµ). Р—Р°РєСЂС‹С‚СЊ РґРёР°Р»РѕРі
+/// РјРѕР¶РЅРѕ С‚РѕР»СЊРєРѕ РєРЅРѕРїРєРѕР№, РїРѕСЃР»Рµ РЅРµС‘ СЌРєСЂР°РЅ СЃР°Рј СѓС…РѕРґРёС‚ РЅР°Р·Р°Рґ.
+Future<void> showGoneDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      title: const Text('This entry is gone'),
+      content: const Text('It was deleted, maybe on another device.'),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Go back'),
+        ),
+      ],
+    ),
+  );
+}
+
+// FILE: lib\core\ui\loading_view.dart
+import 'package:flutter/material.dart';
+
+class LoadingView extends StatelessWidget {
+  const LoadingView({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(child: CircularProgressIndicator());
+  }
+}
+
+// FILE: lib\core\ui\stale_banner.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/ui/format_age.dart';
+
+class StaleBanner extends StatelessWidget {
+  const StaleBanner({super.key, required this.savedAt, required this.onRetry});
+
+  final DateTime savedAt;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final age = formatAge(savedAt, DateTime.now());
+    return Material(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_off, size: 20, color: scheme.onSecondaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Offline. Showing a list saved $age',
+                style: TextStyle(color: scheme.onSecondaryContainer),
+              ),
+            ),
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\meal_plan\fake_meal_plan_repository.dart
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_repository.dart';
+
+class FakeMealPlanRepository implements MealPlanRepository {
+  FakeMealPlanRepository({this.shouldFail = false, this.isEmpty = false})
+      : _items = isEmpty
+            ? []
+            : [
+                MealPlanEntry(
+                  id: '1',
+                  recipeId: '1',
+                  recipeName: 'Chicken Handi',
+                  day: DateTime.now(),
+                  mealType: 'Dinner',
+                  servings: 2,
+                  done: false,
+                  note: 'Buy chicken',
+                ),
+                MealPlanEntry(
+                  id: '2',
+                  recipeId: '3',
+                  recipeName: 'Pasta Carbonara',
+                  day: DateTime.now(),
+                  mealType: 'Lunch',
+                  servings: 1,
+                  done: true,
+                ),
+              ];
+
+  final bool shouldFail;
+  final bool isEmpty;
+  final List<MealPlanEntry> _items;
+  int _nextId = 100;
+
+  Future<void> _pause() async {
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (shouldFail) throw const ServerException('Fake server error');
+  }
+
+  @override
+  Future<List<MealPlanEntry>> getAll() async {
+    await _pause();
+    return List.of(_items);
+  }
+
+  @override
+  Future<MealPlanEntry> getById(String id) async {
+    await _pause();
+    final index = _items.indexWhere((e) => e.id == id);
+    if (index == -1) throw const NotFoundException();
+    return _items[index];
+  }
+
+  @override
+  Future<MealPlanEntry> create(MealPlanEntry entry) async {
+    await _pause();
+    final created = entry.copyWith(id: '${_nextId++}');
+    _items.add(created);
+    return created;
+  }
+
+  @override
+  Future<MealPlanEntry> update(MealPlanEntry entry) async {
+    await _pause();
+    final index = _items.indexWhere((e) => e.id == entry.id);
+    if (index == -1) throw const NotFoundException();
+    _items[index] = entry;
+    return entry;
+  }
+
+  @override
+  Future<void> delete(String id) async {
+    await _pause();
+    final before = _items.length;
+    _items.removeWhere((e) => e.id == id);
+    if (_items.length == before) throw const NotFoundException();
+  }
+}
+
+// FILE: lib\features\meal_plan\http_meal_plan_repository.dart
+import 'package:meal_planner/core/api/api_client.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_repository.dart';
+
+class HttpMealPlanRepository implements MealPlanRepository {
+  HttpMealPlanRepository(this._api);
+
+  final ApiClient _api;
+
+  static const _path = '/meal_plan';
+
+  @override
+  Future<List<MealPlanEntry>> getAll() async {
+    final json = await _api.getJson(_path);
+    if (json is! List) {
+      throw const BadResponseException('plan: the answer is not a list');
+    }
+    return json.map(_parse).toList();
+  }
+
+  @override
+  Future<MealPlanEntry> getById(String id) async {
+    final json = await _api.getJson('$_path/$id');
+    return _parse(json);
+  }
+
+  @override
+  Future<MealPlanEntry> create(MealPlanEntry entry) async {
+    final body = entry.toJson()..remove('id');
+    final json = await _api.postJson(_path, body);
+    return _parse(json);
+  }
+
+  @override
+  Future<MealPlanEntry> update(MealPlanEntry entry) async {
+    final json = await _api.putJson('$_path/${entry.id}', entry.toJson());
+    return _parse(json);
+  }
+
+  @override
+  Future<void> delete(String id) => _api.delete('$_path/$id');
+
+  MealPlanEntry _parse(dynamic json) {
+    if (json is! Map<String, dynamic>) {
+      throw const BadResponseException('plan: an item is not an object');
+    }
+    try {
+      return MealPlanEntry.fromJson(json);
+    } on TypeError catch (e) {
+      throw BadResponseException('plan: a field has a wrong type ($e)');
+    } on FormatException catch (e) {
+      throw BadResponseException('plan: field "day" is not a date ($e)');
+    }
+  }
+}
+
+// FILE: lib\features\meal_plan\meal_plan_entry.dart
+class MealPlanEntry {
+  const MealPlanEntry({
+    required this.id,
+    required this.recipeId,
+    required this.recipeName,
+    required this.day,
+    required this.mealType,
+    required this.servings,
+    required this.done,
+    this.note,
+  });
+
+  final String id;
+  final String recipeId;
+  final String recipeName;
+  final DateTime day;
+  final String mealType;
+  final int servings;
+  final bool done;
+  final String? note;
+
+  factory MealPlanEntry.fromJson(Map<String, dynamic> json) {
+    final note = (json['note'] as String?)?.trim();
+    return MealPlanEntry(
+      id: json['id'].toString(),
+      recipeId: json['recipeId'] as String,
+      recipeName: json['recipeName'] as String,
+      day: DateTime.parse(json['day'] as String),
+      mealType: json['mealType'] as String,
+      servings: (json['servings'] as num).toInt(),
+      done: json['done'] as bool? ?? false,
+      note: (note == null || note.isEmpty) ? null : note,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'recipeId': recipeId,
+      'recipeName': recipeName,
+      'day': day.toIso8601String(),
+      'mealType': mealType,
+      'servings': servings,
+      'done': done,
+      'note': note,
+    };
+  }
+
+  MealPlanEntry copyWith({
+    String? id,
+    String? recipeId,
+    String? recipeName,
+    DateTime? day,
+    String? mealType,
+    int? servings,
+    bool? done,
+    String? note,
+  }) {
+    return MealPlanEntry(
+      id: id ?? this.id,
+      recipeId: recipeId ?? this.recipeId,
+      recipeName: recipeName ?? this.recipeName,
+      day: day ?? this.day,
+      mealType: mealType ?? this.mealType,
+      servings: servings ?? this.servings,
+      done: done ?? this.done,
+      note: note ?? this.note,
+    );
+  }
+}
+
+// FILE: lib\features\meal_plan\meal_plan_form_screen.dart
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/ui/error_messages.dart';
+import 'package:meal_planner/core/ui/format_date.dart';
+import 'package:meal_planner/core/ui/gone_dialog.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_notifier.dart';
+import 'package:provider/provider.dart';
+
+class MealPlanFormScreen extends StatefulWidget {
+  const MealPlanFormScreen({
+    super.key,
+    this.entry,
+    this.recipeId,
+    this.recipeName,
+  });
+
+  /// null: СЃРѕР·РґР°С‘Рј РЅРѕРІСѓСЋ Р·Р°РїРёСЃСЊ. РќРµ null: СЂРµРґР°РєС‚РёСЂСѓРµРј СЌС‚Сѓ.
+  final MealPlanEntry? entry;
+
+  /// Р•СЃР»Рё РѕС‚РєСЂС‹Р»Рё СЃ СЌРєСЂР°РЅР° СЂРµС†РµРїС‚Р°: id Рё РЅР°Р·РІР°РЅРёРµ СЌС‚РѕРіРѕ СЂРµС†РµРїС‚Р°.
+  final String? recipeId;
+  final String? recipeName;
+
+  @override
+  State<MealPlanFormScreen> createState() => _MealPlanFormScreenState();
+}
+
+class _MealPlanFormScreenState extends State<MealPlanFormScreen> {
+  static const _mealTypes = ['Breakfast', 'Lunch', 'Dinner'];
+
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _dayController;
+  late final TextEditingController _servingsController;
+  late final TextEditingController _noteController;
+  late DateTime _day;
+  late String _mealType;
+  bool _saving = false;
+  bool _dirty = false;
+
+  bool get _isEditing => widget.entry != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final entry = widget.entry;
+    final now = DateTime.now();
+    _day = entry?.day ?? DateTime(now.year, now.month, now.day);
+    _mealType = entry?.mealType ?? _mealTypes[1];
+    _nameController = TextEditingController(
+      text: entry?.recipeName ?? widget.recipeName ?? '',
+    );
+    _dayController = TextEditingController(text: formatDate(_day));
+    _servingsController =
+        TextEditingController(text: '${entry?.servings ?? 1}');
+    _noteController = TextEditingController(text: entry?.note ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _dayController.dispose();
+    _servingsController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
+  void _unfocus(PointerDownEvent event) {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  String? _validateName(String? value) {
+    if (value == null || value.trim().isEmpty) return 'Enter a dish name';
+    return null;
+  }
+
+  String? _validateServings(String? value) {
+    final number = int.tryParse(value?.trim() ?? '');
+    if (number == null) return 'Enter a number';
+    if (number < 1 || number > 20) return 'From 1 to 20';
+    return null;
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _day = picked;
+      _dayController.text = formatDate(picked);
+      _dirty = true;
+    });
+  }
+
+  MealPlanEntry _buildEntry() {
+    final old = widget.entry;
+    final note = _noteController.text.trim();
+    return MealPlanEntry(
+      id: old?.id ?? '',
+      recipeId: old?.recipeId ?? widget.recipeId ?? '',
+      recipeName: _nameController.text.trim(),
+      day: _day,
+      mealType: _mealType,
+      servings: int.parse(_servingsController.text.trim()),
+      done: old?.done ?? false,
+      note: note.isEmpty ? null : note,
+    );
+  }
+
+  Future<void> _save() async {
+    // ! Р±РµР·РѕРїР°СЃРµРЅ: С„РѕСЂРјР° РїРѕСЃС‚СЂРѕРµРЅР°, РєРѕРіРґР° РЅР°Р¶РёРјР°РµС‚СЃСЏ РєРЅРѕРїРєР° Save.
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final notifier = context.read<MealPlanNotifier>();
+    final entry = _buildEntry();
+    final ApiException? error =
+        _isEditing ? await notifier.edit(entry) : await notifier.add(entry);
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.pop(context, entry);
+      return;
+    }
+    setState(() => _saving = false);
+    if (error is NotFoundException) {
+      // 404: Р·Р°РїРёСЃСЊ СѓРґР°Р»РёР»Рё, СЃРѕС…СЂР°РЅСЏС‚СЊ РЅРµРєСѓРґР°. Р“РѕРІРѕСЂРёРј Рё СѓС…РѕРґРёРј РЅР°Р·Р°Рґ.
+      await showGoneDialog(context);
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(messageFor(error))),
+    );
+  }
+
+  Future<void> _askBeforeLeaving() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text('You have unsaved changes.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.pop(context);
+  }
+
+  List<Widget> _buildFields() {
+    const gap = SizedBox(height: 16);
+    return [
+      TextFormField(
+        controller: _nameController,
+        validator: _validateName,
+        textInputAction: TextInputAction.next,
+        onTapOutside: _unfocus,
+        decoration: const InputDecoration(
+          labelText: 'Dish name',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      gap,
+      TextFormField(
+        controller: _dayController,
+        readOnly: true,
+        onTap: _pickDate,
+        decoration: const InputDecoration(
+          labelText: 'Day',
+          border: OutlineInputBorder(),
+          suffixIcon: Icon(Icons.calendar_today),
+        ),
+      ),
+      gap,
+      DropdownButtonFormField<String>(
+        initialValue: _mealType,
+        decoration: const InputDecoration(
+          labelText: 'Meal',
+          border: OutlineInputBorder(),
+        ),
+        items: [
+          for (final type in _mealTypes)
+            DropdownMenuItem(value: type, child: Text(type)),
+        ],
+        onChanged: (selected) {
+          if (selected != null) setState(() => _mealType = selected);
+        },
+      ),
+      gap,
+      TextFormField(
+        controller: _servingsController,
+        validator: _validateServings,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.next,
+        onTapOutside: _unfocus,
+        decoration: const InputDecoration(
+          labelText: 'Servings',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      gap,
+      TextFormField(
+        controller: _noteController,
+        maxLines: 2,
+        textInputAction: TextInputAction.done,
+        onTapOutside: _unfocus,
+        decoration: const InputDecoration(
+          labelText: 'Note (optional)',
+          border: OutlineInputBorder(),
+        ),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_askBeforeLeaving());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_isEditing ? 'Edit entry' : 'Add to plan'),
+        ),
+        body: Form(
+          key: _formKey,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          onChanged: _markDirty,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ..._buildFields(),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? 'Saving...' : 'Save'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\meal_plan\meal_plan_notifier.dart
+import 'package:flutter/foundation.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_repository.dart';
+
+class MealPlanNotifier extends ChangeNotifier {
+  MealPlanNotifier(this._repository);
+
+  final MealPlanRepository _repository;
+
+  bool _loading = true;
+  ApiException? _error;
+  List<MealPlanEntry> _items = [];
+
+  bool get loading => _loading;
+  ApiException? get error => _error;
+  List<MealPlanEntry> get items => _items;
+
+  /// РћР±С‹С‡РЅР°СЏ Р·Р°РіСЂСѓР·РєР°: РЅР° РІРµСЃСЊ СЌРєСЂР°РЅ Р±РѕР»СЊС€РѕР№ СЃРїРёРЅРЅРµСЂ.
+  Future<void> load() => _fetch(spinner: true);
+
+  /// РџРѕС‚СЏРЅСѓР»Рё СЃРїРёСЃРѕРє РІРЅРёР·: СЃРїРёРЅРЅРµСЂ СЂРёСЃСѓРµС‚ RefreshIndicator, СЃРїРёСЃРѕРє РѕСЃС‚Р°С‘С‚СЃСЏ.
+  Future<void> refresh() => _fetch(spinner: false);
+
+  Future<void> _fetch({required bool spinner}) async {
+    if (spinner) {
+      _loading = true;
+      _error = null;
+      notifyListeners();
+    }
+    try {
+      _items = await _repository.getAll();
+      _error = null;
+    } on ApiException catch (e) {
+      _error = e;
+    }
+    _loading = false;
+    notifyListeners();
+  }
+
+  void _dropLocally(String id) {
+    _items = _items.where((e) => e.id != id).toList();
+    notifyListeners();
+  }
+
+  Future<ApiException?> toggleDone(MealPlanEntry entry) {
+    return edit(entry.copyWith(done: !entry.done));
+  }
+
+  /// РЎРїРёСЃРѕРє РјРµРЅСЏРµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїРѕСЃР»Рµ РѕС‚РІРµС‚Р° СЃРµСЂРІРµСЂР°.
+  /// 404: Р·Р°РїРёСЃРё РЅР° СЃРµСЂРІРµСЂРµ СѓР¶Рµ РЅРµС‚, С†РµР»СЊ РґРѕСЃС‚РёРіРЅСѓС‚Р°: СѓР±РёСЂР°РµРј Рё Сѓ СЃРµР±СЏ.
+  Future<ApiException?> remove(MealPlanEntry entry) async {
+    try {
+      await _repository.delete(entry.id);
+      _dropLocally(entry.id);
+      return null;
+    } on NotFoundException {
+      _dropLocally(entry.id);
+      return null;
+    } on ApiException catch (e) {
+      return e;
+    }
+  }
+
+  Future<ApiException?> add(MealPlanEntry entry) async {
+    try {
+      final created = await _repository.create(entry);
+      _items = [..._items, created];
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      return e;
+    }
+  }
+
+  /// 404: Р·Р°РїРёСЃСЊ СѓРґР°Р»РёР»Рё РІ РґСЂСѓРіРѕРј РјРµСЃС‚Рµ. РЈР±РёСЂР°РµРј РµС‘ РёР· СЃРїРёСЃРєР°
+  /// Рё РІРѕР·РІСЂР°С‰Р°РµРј РѕС€РёР±РєСѓ, С‡С‚РѕР±С‹ СЌРєСЂР°РЅ СЃРєР°Р·Р°Р» В«gone, go backВ».
+  Future<ApiException?> edit(MealPlanEntry entry) async {
+    try {
+      final updated = await _repository.update(entry);
+      _items = [
+        for (final e in _items) e.id == updated.id ? updated : e,
+      ];
+      notifyListeners();
+      return null;
+    } on NotFoundException catch (e) {
+      _dropLocally(entry.id);
+      return e;
+    } on ApiException catch (e) {
+      return e;
+    }
+  }
+}
+
+// FILE: lib\features\meal_plan\meal_plan_repository.dart
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+
+abstract interface class MealPlanRepository {
+  Future<List<MealPlanEntry>> getAll();
+  Future<MealPlanEntry> getById(String id);
+  Future<MealPlanEntry> create(MealPlanEntry entry);
+  Future<MealPlanEntry> update(MealPlanEntry entry);
+  Future<void> delete(String id);
+}
+
+// FILE: lib\features\meal_plan\meal_plan_screen.dart
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/core/ui/empty_view.dart';
+import 'package:meal_planner/core/ui/error_messages.dart';
+import 'package:meal_planner/core/ui/error_view.dart';
+import 'package:meal_planner/core/ui/format_date.dart';
+import 'package:meal_planner/core/ui/loading_view.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_notifier.dart';
+import 'package:provider/provider.dart';
+
+class MealPlanScreen extends StatefulWidget {
+  const MealPlanScreen({super.key});
+
+  @override
+  State<MealPlanScreen> createState() => _MealPlanScreenState();
+}
+
+class _MealPlanScreenState extends State<MealPlanScreen> {
+  final _busyIds = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<MealPlanNotifier>().load());
+    });
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _showError(ApiException? error) {
+    if (error == null) return;
+    // 404: notifier СѓР¶Рµ СѓР±СЂР°Р» Р·Р°РїРёСЃСЊ РёР· СЃРїРёСЃРєР°, РїСЂРѕСЃС‚Рѕ РѕР±СЉСЏСЃРЅСЏРµРј РїРѕС‡РµРјСѓ.
+    _showMessage(
+      error is NotFoundException
+          ? 'This entry is gone. The list is updated.'
+          : messageFor(error),
+    );
+  }
+
+  Future<void> _toggle(MealPlanEntry entry) async {
+    if (_busyIds.contains(entry.id)) return;
+    setState(() => _busyIds.add(entry.id));
+    final error = await context.read<MealPlanNotifier>().toggleDone(entry);
+    if (!mounted) return;
+    setState(() => _busyIds.remove(entry.id));
+    _showError(error);
+  }
+
+  Future<bool> _confirmRemove(MealPlanEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete entry?'),
+        content: Text('Remove "${entry.recipeName}" from your plan?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return false;
+    final error = await context.read<MealPlanNotifier>().remove(entry);
+    _showError(error);
+    // Р’СЃРµРіРґР° false: Р·Р°РїРёСЃСЊ СѓС…РѕРґРёС‚ РёР· СЃРїРёСЃРєР° С‚РѕР»СЊРєРѕ РїРѕ РѕС‚РІРµС‚Сѓ СЃРµСЂРІРµСЂР°.
+    return false;
+  }
+
+  Future<void> _openForm([MealPlanEntry? entry]) async {
+    final saved = await Navigator.pushNamed<MealPlanEntry>(
+      context,
+      AppRoutes.mealPlanForm,
+      arguments: entry,
+    );
+    if (saved == null || !mounted) return;
+    _showMessage('${saved.recipeName} saved');
+  }
+
+  String _subtitleFor(MealPlanEntry entry) {
+    final base =
+        '${formatDate(entry.day)} вЂў ${entry.mealType} вЂў ${entry.servings} serv.';
+    final note = entry.note;
+    return note == null ? base : '$base\n$note';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<MealPlanNotifier>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('My plan')),
+      body: _buildBody(state),
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'Add to plan',
+        onPressed: _openForm,
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+
+  Widget _buildBody(MealPlanNotifier state) {
+    if (state.loading) return const LoadingView();
+    final error = state.error;
+    if (error != null) {
+      return ErrorView(message: messageFor(error), onRetry: state.load);
+    }
+    if (state.items.isEmpty) {
+      return const EmptyView(message: 'Your plan is empty');
+    }
+    return RefreshIndicator(
+      onRefresh: state.refresh,
+      child: ListView.builder(
+        // Р”Р°Р¶Рµ РєРѕСЂРѕС‚РєРёР№ СЃРїРёСЃРѕРє РјРѕР¶РЅРѕ РїРѕС‚СЏРЅСѓС‚СЊ РІРЅРёР· РґР»СЏ РѕР±РЅРѕРІР»РµРЅРёСЏ.
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: state.items.length,
+        itemBuilder: (context, index) => _buildItem(state.items[index]),
+      ),
+    );
+  }
+
+  Widget _buildItem(MealPlanEntry entry) {
+    final busy = _busyIds.contains(entry.id);
+    return Dismissible(
+      key: ValueKey(entry.id),
+      direction: DismissDirection.endToStart,
+      confirmDismiss: (_) => _confirmRemove(entry),
+      background: Container(
+        color: Colors.red,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 16),
+        child: const Icon(Icons.delete, color: Colors.white),
+      ),
+      child: ListTile(
+        leading: IconButton(
+          tooltip: entry.done ? 'Mark as not done' : 'Mark as done',
+          icon: busy
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  entry.done
+                      ? Icons.check_circle
+                      : Icons.radio_button_unchecked,
+                ),
+          onPressed: busy ? null : () => _toggle(entry),
+        ),
+        title: Text(entry.recipeName),
+        subtitle: Text(_subtitleFor(entry)),
+        isThreeLine: entry.note != null,
+        onTap: () => _openForm(entry),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\meal_plan\plan_badge_button.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_notifier.dart';
+import 'package:provider/provider.dart';
+
+class PlanBadgeButton extends StatelessWidget {
+  const PlanBadgeButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // select: РєРЅРѕРїРєР° РїРµСЂРµСЃС‚СЂР°РёРІР°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїСЂРё СЃРјРµРЅРµ С‡РёСЃР»Р° РЅРµРІС‹РїРѕР»РЅРµРЅРЅС‹С…
+    // Р·Р°РїРёСЃРµР№, Р° РЅРµ РїСЂРё РєР°Р¶РґРѕРј notifyListeners (Р·Р°РіСЂСѓР·РєР°, РѕС€РёР±РєР°).
+    final open = context.select<MealPlanNotifier, int>(
+      (n) => n.items.where((e) => !e.done).length,
+    );
+    return IconButton(
+      tooltip: 'My plan',
+      icon: Badge(
+        isLabelVisible: open > 0,
+        label: Text('$open'),
+        child: const Icon(Icons.calendar_month),
+      ),
+      onPressed: () => Navigator.pushNamed(context, AppRoutes.mealPlan),
+    );
+  }
+}
+
+// FILE: lib\features\profile\about_screen.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/env.dart';
+
+class AboutScreen extends StatelessWidget {
+  const AboutScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('About')),
+      body: ListView(
+        children: [
+          const ListTile(
+            leading: Icon(Icons.restaurant_menu),
+            title: Text('Meal Planner'),
+            subtitle: Text('Plan your weekly meals'),
+          ),
+          const ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text('Version'),
+            trailing: Text(Env.appVersion),
+          ),
+          ListTile(
+            leading: const Icon(Icons.cloud_outlined),
+            title: const Text('Data source'),
+            trailing: Text(Env.useFakes ? 'Fake data' : 'Live API'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\profile\auth_gate.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/ui/loading_view.dart';
+import 'package:meal_planner/features/profile/auth_notifier.dart';
+import 'package:meal_planner/features/profile/login_screen.dart';
+import 'package:meal_planner/features/recipes/recipes_screen.dart';
+import 'package:provider/provider.dart';
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final status = context.watch<AuthNotifier>().status;
+    return switch (status) {
+      AuthStatus.checking => const Scaffold(body: LoadingView()),
+      AuthStatus.signedOut => const LoginScreen(),
+      AuthStatus.signedIn => const RecipesScreen(),
+    };
+  }
+}
+
+// FILE: lib\features\profile\auth_notifier.dart
+import 'package:flutter/foundation.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/storage/token_storage.dart';
+import 'package:meal_planner/features/profile/auth_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum AuthStatus { checking, signedOut, signedIn }
+
+class AuthNotifier extends ChangeNotifier {
+  AuthNotifier(this._repository, this._storage, this._prefs);
+
+  static const _emailKey = 'user_email';
+
+  final AuthRepository _repository;
+  final TokenStorage _storage;
+  final SharedPreferences _prefs;
+
+  AuthStatus _status = AuthStatus.checking;
+  String? _email;
+
+  AuthStatus get status => _status;
+  String? get email => _email;
+
+  Future<void> restore() async {
+    final token = await _storage.read();
+    _email = _prefs.getString(_emailKey);
+    _status = token == null ? AuthStatus.signedOut : AuthStatus.signedIn;
+    notifyListeners();
+  }
+
+  Future<ApiException?> login(String email, String password) async {
+    try {
+      final token = await _repository.login(email, password);
+      await _storage.write(token);
+      await _prefs.setString(_emailKey, email);
+      _email = email;
+      _status = AuthStatus.signedIn;
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      return e;
+    }
+  }
+
+  Future<void> logout() async {
+    await _storage.clear();
+    await _prefs.remove(_emailKey);
+    _email = null;
+    _status = AuthStatus.signedOut;
+    notifyListeners();
+  }
+}
+
+// FILE: lib\features\profile\auth_repository.dart
+abstract interface class AuthRepository {
+  /// Р’РѕР·РІСЂР°С‰Р°РµС‚ С‚РѕРєРµРЅ РёР»Рё Р±СЂРѕСЃР°РµС‚ ApiException.
+  Future<String> login(String email, String password);
+}
+
+// FILE: lib\features\profile\fake_auth_repository.dart
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/profile/auth_repository.dart';
+
+class FakeAuthRepository implements AuthRepository {
+  @override
+  Future<String> login(String email, String password) async {
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (password != 'password123') throw const UnauthorizedException();
+    return 'fake-token-${email.hashCode}';
+  }
+}
+
+// FILE: lib\features\profile\login_screen.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/ui/error_messages.dart';
+import 'package:meal_planner/features/profile/auth_notifier.dart';
+import 'package:provider/provider.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  String? _validateEmail(String? value) {
+    final text = value?.trim() ?? '';
+    if (!text.contains('@') || !text.contains('.')) return 'Enter a valid email';
+    return null;
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.length < 6) return 'At least 6 characters';
+    return null;
+  }
+
+  Future<void> _submit() async {
+    // ! Р±РµР·РѕРїР°СЃРµРЅ: С„РѕСЂРјР° РїРѕСЃС‚СЂРѕРµРЅР°, РєРѕРіРґР° РЅР°Р¶РёРјР°РµС‚СЃСЏ РєРЅРѕРїРєР°.
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _busy = true);
+    final ApiException? error = await context.read<AuthNotifier>().login(
+          _emailController.text.trim(),
+          _passwordController.text,
+        );
+    if (!mounted || error == null) return;
+    setState(() => _busy = false);
+    final text = error is UnauthorizedException
+        ? 'Wrong email or password'
+        : messageFor(error);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sign in')),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextFormField(
+              controller: _emailController,
+              validator: _validateEmail,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _passwordController,
+              validator: _validatePassword,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Password',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: _busy ? null : _submit,
+              child: Text(_busy ? 'Signing in...' : 'Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\profile\profile_avatar.dart
+import 'dart:developer';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:meal_planner/features/profile/profile_photo_notifier.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
+
+class ProfileAvatar extends StatefulWidget {
+  const ProfileAvatar({super.key});
+
+  @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> {
+  bool _busy = false;
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _onTap() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await _takePhoto();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  /// true: РєР°РјРµСЂСѓ РјРѕР¶РЅРѕ РѕС‚РєСЂС‹РІР°С‚СЊ. switch РїСЂРѕРІРµСЂСЏРµС‚ РІСЃРµ СЃС‚Р°С‚СѓСЃС‹.
+  Future<bool> _askCamera() async {
+    // Р’ Р±СЂР°СѓР·РµСЂРµ СЂР°Р·СЂРµС€РµРЅРёРµ СЃРїСЂР°С€РёРІР°РµС‚ СЃР°Рј Р±СЂР°СѓР·РµСЂ.
+    if (kIsWeb) return true;
+    final status = await Permission.camera.request();
+    if (!mounted) return false;
+    switch (status) {
+      case PermissionStatus.granted ||
+            PermissionStatus.limited ||
+            PermissionStatus.provisional:
+        return true;
+      case PermissionStatus.denied:
+        _showMessage('Camera access is needed to take a photo');
+        return false;
+      case PermissionStatus.restricted:
+        _showMessage('Camera is blocked on this device');
+        return false;
+      case PermissionStatus.permanentlyDenied:
+        await _offerSettings();
+        return false;
+    }
+  }
+
+  Future<void> _offerSettings() async {
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Camera access is off'),
+        content: const Text(
+          'Allow camera access in Settings to take a profile photo.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+    if (open == true) await openAppSettings();
+  }
+
+  Future<void> _takePhoto() async {
+    if (!await _askCamera() || !mounted) return;
+    final XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        maxWidth: 512,
+        imageQuality: 85,
+      );
+    } on PlatformException catch (e) {
+      log('photo: camera failed ($e)', name: 'photo');
+      _showMessage('Could not open the camera');
+      return;
+    }
+    // null: РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ Р·Р°РєСЂС‹Р» РєР°РјРµСЂСѓ Р±РµР· СЃРЅРёРјРєР°.
+    if (picked == null || !mounted) return;
+    final saved = await context.read<ProfilePhotoNotifier>().setPhoto(picked);
+    if (!saved) _showMessage('Could not save the photo');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = context.watch<ProfilePhotoNotifier>().bytes;
+    final Widget? child = _busy
+        ? const CircularProgressIndicator()
+        : bytes == null
+            ? const Icon(Icons.add_a_photo, size: 40)
+            : null;
+    return Center(
+      child: Tooltip(
+        message: 'Change photo',
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: _busy ? null : _onTap,
+          child: CircleAvatar(
+            radius: 48,
+            backgroundImage: bytes == null ? null : MemoryImage(bytes),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\profile\profile_photo_notifier.dart
+import 'dart:developer';
+
+import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:meal_planner/core/storage/photo_store.dart';
+
+class ProfilePhotoNotifier extends ChangeNotifier {
+  ProfilePhotoNotifier(this._store);
+
+  final PhotoStore _store;
+  Uint8List? _bytes;
+
+  Uint8List? get bytes => _bytes;
+
+  Future<void> restore() async {
+    try {
+      _bytes = await _store.load();
+    } on Exception catch (e) {
+      log('photo: could not read the saved photo ($e)', name: 'photo');
+    }
+    notifyListeners();
+  }
+
+  /// false: С„РѕС‚Рѕ РЅРµ СЃРѕС…СЂР°РЅРёР»РѕСЃСЊ (СЌРєСЂР°РЅ РїРѕРєР°Р¶РµС‚ СЃРѕРѕР±С‰РµРЅРёРµ).
+  Future<bool> setPhoto(XFile picked) async {
+    try {
+      await _store.save(picked);
+      _bytes = await picked.readAsBytes();
+      notifyListeners();
+      return true;
+    } on Exception catch (e) {
+      log('photo: could not save the photo ($e)', name: 'photo');
+      return false;
+    }
+  }
+}
+
+// FILE: lib\features\profile\profile_screen.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/features/profile/auth_notifier.dart';
+import 'package:meal_planner/features/profile/profile_avatar.dart';
+import 'package:meal_planner/features/profile/settings_notifier.dart';
+import 'package:provider/provider.dart';
+
+class ProfileScreen extends StatelessWidget {
+  const ProfileScreen({super.key});
+
+  Future<void> _logout(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    await context.read<AuthNotifier>().logout();
+    navigator.popUntil((route) => route.isFirst);
+  }
+
+  Widget _buildThemePicker(BuildContext context, ThemeMode current) {
+    return SegmentedButton<ThemeMode>(
+      segments: const [
+        ButtonSegment(value: ThemeMode.system, label: Text('System')),
+        ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+        ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+      ],
+      selected: {current},
+      onSelectionChanged: (selection) =>
+          context.read<SettingsNotifier>().setThemeMode(selection.first),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = context.watch<AuthNotifier>().email;
+    final mode = context.watch<SettingsNotifier>().themeMode;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Profile')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const ProfileAvatar(),
+          const SizedBox(height: 8),
+          Text(
+            email ?? 'Signed in',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 24),
+          const Text('Theme'),
+          const SizedBox(height: 8),
+          _buildThemePicker(context, mode),
+          const SizedBox(height: 16),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About'),
+            onTap: () => Navigator.pushNamed(context, AppRoutes.about),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => _logout(context),
+            icon: const Icon(Icons.logout),
+            label: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\profile\settings_notifier.dart
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SettingsNotifier extends ChangeNotifier {
+  SettingsNotifier(this._prefs) : _mode = _read(_prefs);
+
+  static const _key = 'theme_mode';
+
+  final SharedPreferences _prefs;
+  ThemeMode _mode;
+
+  ThemeMode get themeMode => _mode;
+
+  static ThemeMode _read(SharedPreferences prefs) {
+    final saved = prefs.getString(_key);
+    return ThemeMode.values.firstWhere(
+      (m) => m.name == saved,
+      orElse: () => ThemeMode.system,
+    );
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _mode = mode;
+    notifyListeners();
+    await _prefs.setString(_key, mode.name);
+  }
+}
+
+// FILE: lib\features\recipes\fake_recipe_repository.dart
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/recipes/ingredient.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_repository.dart';
+import 'package:meal_planner/features/recipes/recipe_result.dart';
+
+class FakeRecipeRepository implements RecipeRepository {
+  FakeRecipeRepository({
+    this.shouldFail = false,
+    this.isEmpty = false,
+    this.stale = false,
+  });
+
+  /// Р•СЃР»Рё true, Р·Р°РїСЂРѕСЃС‹ РІС‹Р±СЂР°СЃС‹РІР°СЋС‚ РѕС€РёР±РєСѓ (РїСЂРѕРІРµСЂСЏРµРј СЃРѕСЃС‚РѕСЏРЅРёРµ В«РѕС€РёР±РєР°В»).
+  final bool shouldFail;
+
+  /// Р•СЃР»Рё true, РїРѕРёСЃРє РІРѕР·РІСЂР°С‰Р°РµС‚ РїСѓСЃС‚РѕР№ СЃРїРёСЃРѕРє (СЃРѕСЃС‚РѕСЏРЅРёРµ В«РїСѓСЃС‚РѕВ»).
+  final bool isEmpty;
+
+  /// Р•СЃР»Рё true, СЃРїРёСЃРѕРє РїСЂРёС…РѕРґРёС‚ В«РёР· РєСЌС€Р° РґРІСѓС…С‡Р°СЃРѕРІРѕР№ РґР°РІРЅРѕСЃС‚РёВ» (Р±Р°РЅРЅРµСЂ).
+  final bool stale;
+
+  static const _recipes = [
+    Recipe(
+      id: '1',
+      name: 'Chicken Handi',
+      category: 'Chicken',
+      area: 'Indian',
+      instructions: 'Cook the chicken with spices.',
+      thumbnail: '',
+      ingredients: [
+        Ingredient(name: 'Chicken', measure: '1.2 kg'),
+        Ingredient(name: 'Onion', measure: '5 thinly sliced'),
+      ],
+    ),
+    Recipe(
+      id: '2',
+      name: 'Beef Stew',
+      category: 'Beef',
+      area: 'British',
+      instructions: 'Slowly cook beef with vegetables.',
+      thumbnail: '',
+      ingredients: [
+        Ingredient(name: 'Beef', measure: '1 kg'),
+        Ingredient(name: 'Carrot', measure: '3'),
+        Ingredient(name: 'Potato', measure: '4'),
+      ],
+    ),
+    Recipe(
+      id: '3',
+      name: 'Pasta Carbonara',
+      category: 'Pasta',
+      area: 'Italian',
+      instructions: 'Mix pasta with eggs and cheese.',
+      thumbnail: '',
+      youtube: 'https://www.youtube.com/results?search_query=chicken+handi',
+      ingredients: [
+        Ingredient(name: 'Spaghetti', measure: '400 g'),
+        Ingredient(name: 'Egg', measure: '3'),
+      ],
+    ),
+  ];
+
+  @override
+  Future<RecipeResult> search(String query) async {
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (shouldFail) throw const ServerException('Fake server error');
+    if (isEmpty) return const RecipeResult(items: []);
+    final q = query.toLowerCase();
+    final items =
+        _recipes.where((r) => r.name.toLowerCase().contains(q)).toList();
+    final savedAt =
+        stale ? DateTime.now().subtract(const Duration(hours: 2)) : null;
+    return RecipeResult(items: items, savedAt: savedAt);
+  }
+
+  @override
+  Future<Recipe> getById(String id) async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (shouldFail) throw const ServerException('Fake server error');
+    for (final recipe in _recipes) {
+      if (recipe.id == id) return recipe;
+    }
+    throw const NotFoundException();
+  }
+}
+
+// FILE: lib\features\recipes\http_recipe_repository.dart
+import 'dart:convert';
+import 'dart:developer';
+
+import 'package:meal_planner/core/api/api_client.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/core/storage/cache_store.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_repository.dart';
+import 'package:meal_planner/features/recipes/recipe_result.dart';
+
+class HttpRecipeRepository implements RecipeRepository {
+  HttpRecipeRepository(this._api, this._cache);
+
+  final ApiClient _api;
+  final CacheStore _cache;
+
+  static const _basePath = '/api/json/v1/1';
+  static const _cacheName = 'recipes_cache.json';
+
+  @override
+  Future<RecipeResult> search(String query) async {
+    final params = query.isEmpty ? {'f': 'c'} : {'s': query};
+    try {
+      final json = await _api.getJson('$_basePath/search.php', query: params);
+      final items = _parseMeals(json);
+      // РљСЌС€РёСЂСѓРµРј С‚РѕР»СЊРєРѕ РѕСЃРЅРѕРІРЅРѕР№ СЃРїРёСЃРѕРє (РїСѓСЃС‚РѕР№ Р·Р°РїСЂРѕСЃ): РѕРЅ РЅСѓР¶РµРЅ РѕС„С„Р»Р°Р№РЅ.
+      if (query.isEmpty && items.isNotEmpty) {
+        await _saveCache(json as Map<String, dynamic>);
+      }
+      return RecipeResult(items: items);
+    } on NoConnectionException {
+      final cached = await _readCache(query);
+      if (cached == null) rethrow;
+      return cached;
+    }
+  }
+
+  @override
+  Future<Recipe> getById(String id) async {
+    final json = await _api.getJson('$_basePath/lookup.php', query: {'i': id});
+    final found = _parseMeals(json);
+    if (found.isEmpty) throw const NotFoundException();
+    return found.first;
+  }
+
+  Future<void> _saveCache(Map<String, dynamic> json) async {
+    try {
+      final body = jsonEncode({
+        'savedAt': DateTime.now().toIso8601String(),
+        'meals': json['meals'],
+      });
+      await _cache.write(_cacheName, body);
+    } on Exception catch (e) {
+      log('cache: could not save the list ($e)', name: 'cache');
+    }
+  }
+
+  /// РЎРѕС…СЂР°РЅС‘РЅРЅС‹Р№ СЃРїРёСЃРѕРє (РїСЂРё РїРѕРёСЃРєРµ РѕС„С„Р»Р°Р№РЅ С„РёР»СЊС‚СЂСѓРµРј РµРіРѕ РїРѕ РЅР°Р·РІР°РЅРёСЋ).
+  /// РќРµС‚ РєСЌС€Р° РёР»Рё РѕРЅ РїРѕРІСЂРµР¶РґС‘РЅ: null, Рё СЌРєСЂР°РЅ РїРѕРєР°Р¶РµС‚ РѕР±С‹С‡РЅСѓСЋ РѕС€РёР±РєСѓ.
+  Future<RecipeResult?> _readCache(String query) async {
+    try {
+      final text = await _cache.read(_cacheName);
+      if (text == null) return null;
+      final data = jsonDecode(text) as Map<String, dynamic>;
+      final savedAt = DateTime.parse(data['savedAt'] as String);
+      final all = _parseMeals({'meals': data['meals']});
+      final q = query.toLowerCase();
+      final items = q.isEmpty
+          ? all
+          : all.where((r) => r.name.toLowerCase().contains(q)).toList();
+      return RecipeResult(items: items, savedAt: savedAt);
+    } on FormatException catch (e) {
+      log('cache: field "savedAt" or JSON is broken ($e)', name: 'cache');
+      return null;
+    } on TypeError catch (e) {
+      log('cache: a field has a wrong type ($e)', name: 'cache');
+      return null;
+    } on ApiException catch (e) {
+      log('cache: saved list is invalid ($e)', name: 'cache');
+      return null;
+    }
+  }
+
+  List<Recipe> _parseMeals(dynamic json) {
+    if (json is! Map<String, dynamic>) {
+      throw const BadResponseException('recipes: the answer is not an object');
+    }
+    final meals = json['meals'];
+    if (meals == null) return [];
+    if (meals is! List) {
+      throw const BadResponseException('recipes: field "meals" is not a list');
+    }
+    try {
+      return meals
+          .map((item) => Recipe.fromJson(item as Map<String, dynamic>))
+          .toList();
+    } on TypeError catch (e) {
+      throw BadResponseException('recipes: a field has a wrong type ($e)');
+    }
+  }
+}
+
+// FILE: lib\features\recipes\ingredient.dart
+class Ingredient {
+  const Ingredient({required this.name, required this.measure});
+
+  final String name;
+  final String measure;
+
+  factory Ingredient.fromJson(Map<String, dynamic> json) {
+    return Ingredient(
+      name: json['name'] as String,
+      measure: json['measure'] as String,
+    );
+  }
+}
+
+// FILE: lib\features\recipes\recipe.dart
+import 'package:meal_planner/features/recipes/ingredient.dart';
+
+class Recipe {
+  const Recipe({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.area,
+    required this.instructions,
+    required this.thumbnail,
+    required this.ingredients,
+    this.tags,
+    this.youtube,
+  });
+
+  final String id;
+  final String name;
+  final String category;
+  final String area;
+  final String instructions;
+  final String thumbnail;
+  final String? tags;
+  final String? youtube; // СЃСЃС‹Р»РєР° РЅР° РІРёРґРµРѕ, РјРѕР¶РµС‚ Р±С‹С‚СЊ null
+  final List<Ingredient> ingredients;
+
+  int get ingredientCount => ingredients.length;
+
+  factory Recipe.fromJson(Map<String, dynamic> json) {
+    final ingredients = <Ingredient>[];
+    for (var i = 1; i <= 20; i++) {
+      final name = (json['strIngredient$i'] as String?)?.trim() ?? '';
+      if (name.isEmpty) continue;
+      final measure = (json['strMeasure$i'] as String?)?.trim() ?? '';
+      ingredients.add(Ingredient.fromJson({'name': name, 'measure': measure}));
+    }
+    final youtube = (json['strYoutube'] as String?)?.trim();
+    return Recipe(
+      id: json['idMeal'] as String,
+      name: json['strMeal'] as String,
+      category: json['strCategory'] as String? ?? '',
+      area: json['strArea'] as String? ?? '',
+      instructions: json['strInstructions'] as String? ?? '',
+      thumbnail: json['strMealThumb'] as String? ?? '',
+      tags: json['strTags'] as String?,
+      youtube: (youtube == null || youtube.isEmpty) ? null : youtube,
+      ingredients: ingredients,
+    );
+  }
+}
+
+// FILE: lib\features\recipes\recipes_notifier.dart
+import 'package:flutter/foundation.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_repository.dart';
+
+class RecipesNotifier extends ChangeNotifier {
+  RecipesNotifier(this._repository);
+
+  final RecipeRepository _repository;
+
+  bool _loading = true;
+  ApiException? _error;
+  List<Recipe> _items = [];
+  DateTime? _staleSince;
+  int _requestId = 0;
+
+  bool get loading => _loading;
+  ApiException? get error => _error;
+  List<Recipe> get items => _items;
+
+  /// РќРµ null: СЃРµС‚Рё РЅРµС‚, СЃРїРёСЃРѕРє РІР·СЏС‚ РёР· РєСЌС€Р°, СЃРѕС…СЂР°РЅС‘РЅРЅРѕРіРѕ РІ СЌС‚Рѕ РІСЂРµРјСЏ.
+  DateTime? get staleSince => _staleSince;
+
+  /// РћР±С‹С‡РЅР°СЏ Р·Р°РіСЂСѓР·РєР°: РЅР° РІРµСЃСЊ СЌРєСЂР°РЅ Р±РѕР»СЊС€РѕР№ СЃРїРёРЅРЅРµСЂ.
+  Future<void> load([String query = '']) => _fetch(query, spinner: true);
+
+  /// РџРѕС‚СЏРЅСѓР»Рё СЃРїРёСЃРѕРє РІРЅРёР·: СЃРїРёРЅРЅРµСЂ СЂРёСЃСѓРµС‚ RefreshIndicator, СЃРїРёСЃРѕРє РѕСЃС‚Р°С‘С‚СЃСЏ.
+  Future<void> refresh([String query = '']) => _fetch(query, spinner: false);
+
+  Future<void> _fetch(String query, {required bool spinner}) async {
+    final id = ++_requestId;
+    if (spinner) {
+      _loading = true;
+      _error = null;
+      notifyListeners();
+    }
+    try {
+      final result = await _repository.search(query);
+      if (id != _requestId) return;
+      _items = result.items;
+      _staleSince = result.savedAt;
+      _error = null;
+    } on ApiException catch (e) {
+      if (id != _requestId) return;
+      _error = e;
+      _staleSince = null;
+    }
+    _loading = false;
+    notifyListeners();
+  }
+}
+
+// FILE: lib\features\recipes\recipes_screen.dart
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/core/ui/breakpoints.dart';
+import 'package:meal_planner/core/ui/empty_view.dart';
+import 'package:meal_planner/core/ui/error_messages.dart';
+import 'package:meal_planner/core/ui/error_view.dart';
+import 'package:meal_planner/core/ui/loading_view.dart';
+import 'package:meal_planner/core/ui/stale_banner.dart';
+import 'package:meal_planner/features/meal_plan/plan_badge_button.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipes_notifier.dart';
+import 'package:provider/provider.dart';
+
+class RecipesScreen extends StatefulWidget {
+  const RecipesScreen({super.key});
+
+  @override
+  State<RecipesScreen> createState() => _RecipesScreenState();
+}
+
+class _RecipesScreenState extends State<RecipesScreen> {
+  final _controller = TextEditingController();
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<RecipesNotifier>().load());
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String query) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      unawaited(context.read<RecipesNotifier>().load(query.trim()));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<RecipesNotifier>();
+    final staleSince = state.staleSince;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Recipes'),
+        actions: [
+          IconButton(
+            tooltip: 'Today',
+            icon: const Icon(Icons.today),
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.today),
+          ),
+          const PlanBadgeButton(),
+          IconButton(
+            tooltip: 'Profile',
+            icon: const Icon(Icons.account_circle),
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.profile),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: _controller,
+              onChanged: _onQueryChanged,
+              decoration: const InputDecoration(
+                hintText: 'Search recipes',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          if (staleSince != null)
+            StaleBanner(
+              savedAt: staleSince,
+              onRetry: () => state.load(_controller.text.trim()),
+            ),
+          Expanded(child: _buildBody(state)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(RecipesNotifier state) {
+    if (state.loading) return const LoadingView();
+    final error = state.error;
+    if (error != null) {
+      return ErrorView(
+        message: messageFor(error),
+        onRetry: () => state.load(_controller.text.trim()),
+      );
+    }
+    if (state.items.isEmpty) {
+      return const EmptyView(message: 'No recipes found');
+    }
+    return RefreshIndicator(
+      onRefresh: () => state.refresh(_controller.text.trim()),
+      // LayoutBuilder Р·РЅР°РµС‚ С€РёСЂРёРЅСѓ, РєРѕС‚РѕСЂСѓСЋ РґР°Р» СЂРѕРґРёС‚РµР»СЊ: РѕС‚ 600 px СЃРµС‚РєР°.
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            constraints.maxWidth >= Breakpoints.wide
+                ? _buildGrid(state.items)
+                : _buildList(state.items),
+      ),
+    );
+  }
+
+  Widget _buildList(List<Recipe> items) {
+    return ListView.builder(
+      // Р”Р°Р¶Рµ РєРѕСЂРѕС‚РєРёР№ СЃРїРёСЃРѕРє РјРѕР¶РЅРѕ РїРѕС‚СЏРЅСѓС‚СЊ РІРЅРёР· РґР»СЏ РѕР±РЅРѕРІР»РµРЅРёСЏ.
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: items.length,
+      itemBuilder: (context, index) => _buildTile(items[index]),
+    );
+  }
+
+  /// РЎРµС‚РєР° РґР»СЏ С€РёСЂРѕРєРѕРіРѕ СЌРєСЂР°РЅР°. Р’С‹СЃРѕС‚Р° РєР°СЂС‚РѕС‡РєРё СѓРјРЅРѕР¶Р°РµС‚СЃСЏ РЅР° РјР°СЃС€С‚Р°Р±
+  /// С€СЂРёС„С‚Р°, РїРѕСЌС‚РѕРјСѓ РєСЂСѓРїРЅС‹Р№ С€СЂРёС„С‚ РЅРµ РѕР±СЂРµР·Р°РµС‚СЃСЏ (РЅРµС‚ overflow).
+  Widget _buildGrid(List<Recipe> items) {
+    final height = MediaQuery.textScalerOf(context).scale(96);
+    return GridView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(8),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 360,
+        mainAxisExtent: height,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) => Card(
+        child: Center(child: _buildTile(items[index])),
+      ),
+    );
+  }
+
+  Widget _buildTile(Recipe recipe) {
+    return ListTile(
+      leading: const Icon(Icons.restaurant),
+      title: Text(recipe.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        '${recipe.category} вЂў ${recipe.area}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Text('${recipe.ingredientCount} ingr.'),
+      onTap: () => Navigator.pushNamed(
+        context,
+        AppRoutes.recipeDetail,
+        arguments: recipe,
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\recipes\recipe_detail_screen.dart
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/core/ui/breakpoints.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class RecipeDetailScreen extends StatelessWidget {
+  const RecipeDetailScreen({super.key, required this.recipe});
+
+  final Recipe recipe;
+
+  Future<void> _openYoutube(BuildContext context, String link) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final uri = Uri.tryParse(link);
+    var opened = false;
+    if (uri != null && uri.scheme == 'https') {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    if (!opened) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not open the link')),
+      );
+    }
+  }
+
+  Widget _buildImage() {
+    if (recipe.thumbnail.isEmpty) {
+      return const Icon(Icons.restaurant, size: 96);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.network(
+        recipe.thumbnail,
+        height: 220,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) =>
+            const Icon(Icons.broken_image, size: 96),
+      ),
+    );
+  }
+
+  /// РўРµРєСЃС‚РѕРІР°СЏ С‡Р°СЃС‚СЊ: РѕРґРёРЅР°РєРѕРІР°СЏ РґР»СЏ СѓР·РєРѕРіРѕ Рё С€РёСЂРѕРєРѕРіРѕ СЌРєСЂР°РЅР°.
+  List<Widget> _buildInfo(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final youtube = recipe.youtube;
+    return [
+      Text(recipe.name, style: textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        children: [
+          Chip(label: Text(recipe.category)),
+          Chip(label: Text(recipe.area)),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Text('Ingredients', style: textTheme.titleMedium),
+      for (final item in recipe.ingredients)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.check_circle_outline),
+          title: Text(item.name),
+          trailing: Text(item.measure),
+        ),
+      const SizedBox(height: 16),
+      Text('Instructions', style: textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Text(recipe.instructions),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        onPressed: () => Navigator.pushNamed(
+          context,
+          AppRoutes.mealPlanForm,
+          arguments: recipe,
+        ),
+        icon: const Icon(Icons.calendar_month),
+        label: const Text('Add to my plan'),
+      ),
+      if (youtube != null) ...[
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () => _openYoutube(context, youtube),
+          icon: const Icon(Icons.play_circle_outline),
+          label: const Text('Watch on YouTube'),
+        ),
+      ],
+    ];
+  }
+
+  Widget _buildNarrow(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Center(child: _buildImage()),
+        const SizedBox(height: 16),
+        ..._buildInfo(context),
+      ],
+    );
+  }
+
+  /// РЁРёСЂРѕРєРёР№ СЌРєСЂР°РЅ: С„РѕС‚Рѕ СЃР»РµРІР°, С‚РµРєСЃС‚ СЃРїСЂР°РІР° (РїСЂРѕРєСЂСѓС‡РёРІР°РµС‚СЃСЏ РѕС‚РґРµР»СЊРЅРѕ).
+  Widget _buildWide(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 320,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: _buildImage(),
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: _buildInfo(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(recipe.name)),
+      body: LayoutBuilder(
+        builder: (context, constraints) =>
+            constraints.maxWidth >= Breakpoints.wide
+                ? _buildWide(context)
+                : _buildNarrow(context),
+      ),
+    );
+  }
+}
+
+// FILE: lib\features\recipes\recipe_repository.dart
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_result.dart';
+
+abstract interface class RecipeRepository {
+  Future<RecipeResult> search(String query);
+  Future<Recipe> getById(String id);
+}
+
+// FILE: lib\features\recipes\recipe_result.dart
+import 'package:meal_planner/features/recipes/recipe.dart';
+
+/// РћС‚РІРµС‚ РїРѕРёСЃРєР°: СЃРїРёСЃРѕРє Рё, РµСЃР»Рё СЃРµС‚Рё РЅРµС‚, РІСЂРµРјСЏ СЃРѕС…СЂР°РЅРµРЅРёСЏ РєСЌС€Р°.
+class RecipeResult {
+  const RecipeResult({required this.items, this.savedAt});
+
+  final List<Recipe> items;
+
+  /// РќРµ null: СЃРµС‚Рё РЅРµС‚, РїРѕРєР°Р·Р°РЅ СЃРѕС…СЂР°РЅС‘РЅРЅС‹Р№ СЃРїРёСЃРѕРє, СЃРѕС…СЂР°РЅС‘РЅ РІ СЌС‚Рѕ РІСЂРµРјСЏ.
+  final DateTime? savedAt;
+
+  bool get isStale => savedAt != null;
+}
+
+// FILE: lib\features\today\today_item.dart
+import 'package:meal_planner/features/meal_plan/meal_plan_entry.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+
+/// Р—Р°РїРёСЃСЊ РїР»Р°РЅР° РІРјРµСЃС‚Рµ СЃ СЂРµС†РµРїС‚РѕРј РёР· РєР°С‚Р°Р»РѕРіР°.
+class TodayItem {
+  const TodayItem({required this.entry, this.recipe});
+
+  final MealPlanEntry entry;
+
+  /// null: СЂРµС†РµРїС‚Р° РЅРµС‚ РІ РєР°С‚Р°Р»РѕРіРµ (РёР»Рё Р·Р°РїРёСЃСЊ СЃРѕР·РґР°РЅР° Р±РµР· СЂРµС†РµРїС‚Р°).
+  final Recipe? recipe;
+
+  static const _mealOrder = ['Breakfast', 'Lunch', 'Dinner'];
+
+  String get title => recipe?.name ?? entry.recipeName;
+
+  String? get details {
+    final r = recipe;
+    if (r == null) return null;
+    return '${r.category} вЂў ${r.area} вЂў ${r.ingredientCount} ingr.';
+  }
+
+  /// Р—Р°РїРёСЃРё СЌС‚РѕРіРѕ РґРЅСЏ, РїРѕ РїРѕСЂСЏРґРєСѓ: Р·Р°РІС‚СЂР°Рє, РѕР±РµРґ, СѓР¶РёРЅ.
+  static List<MealPlanEntry> entriesOn(DateTime day, List<MealPlanEntry> all) {
+    final result = all
+        .where((e) =>
+            e.day.year == day.year &&
+            e.day.month == day.month &&
+            e.day.day == day.day)
+        .toList();
+    result.sort(
+      (a, b) => _mealOrder
+          .indexOf(a.mealType)
+          .compareTo(_mealOrder.indexOf(b.mealType)),
+    );
+    return result;
+  }
+
+  /// РЎРѕРµРґРёРЅРµРЅРёРµ: Рє РєР°Р¶РґРѕР№ Р·Р°РїРёСЃРё РїР»Р°РЅР° РґРѕР±Р°РІР»СЏРµРј СЂРµС†РµРїС‚ РїРѕ recipeId.
+  static List<TodayItem> join(
+    List<MealPlanEntry> entries,
+    Map<String, Recipe> recipes,
+  ) {
+    return [
+      for (final e in entries) TodayItem(entry: e, recipe: recipes[e.recipeId]),
+    ];
+  }
+}
+
+// FILE: lib\features\today\today_notifier.dart
+import 'package:flutter/foundation.dart';
+import 'package:meal_planner/core/api/api_exception.dart';
+import 'package:meal_planner/features/meal_plan/meal_plan_repository.dart';
+import 'package:meal_planner/features/recipes/recipe.dart';
+import 'package:meal_planner/features/recipes/recipe_repository.dart';
+import 'package:meal_planner/features/today/today_item.dart';
+
+class TodayNotifier extends ChangeNotifier {
+  TodayNotifier(this._plan, this._recipes, {DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
+  final MealPlanRepository _plan;
+  final RecipeRepository _recipes;
+  final DateTime Function() _clock;
+
+  bool _loading = true;
+  ApiException? _error;
+  List<TodayItem> _items = [];
+
+  bool get loading => _loading;
+  ApiException? get error => _error;
+  List<TodayItem> get items => _items;
+
+  Future<void> load() async {
+    _loading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final all = await _plan.getAll();
+      final todays = TodayItem.entriesOn(_clock(), all);
+      final ids = {
+        for (final e in todays)
+          if (e.recipeId.isNotEmpty) e.recipeId,
+      };
+      final found = await Future.wait(ids.map(_find));
+      final recipes = {
+        for (final r in found.nonNulls) r.id: r,
+      };
+      _items = TodayItem.join(todays, recipes);
+    } on ApiException catch (e) {
+      _error = e;
+    }
+    _loading = false;
+    notifyListeners();
+  }
+
+  /// РќРµС‚ СЂРµС†РµРїС‚Р° РІ РєР°С‚Р°Р»РѕРіРµ: РЅРµ РѕС€РёР±РєР° СЌРєСЂР°РЅР°, Р·Р°РїРёСЃСЊ РїСЂРѕСЃС‚Рѕ Р±РµР· РґРµС‚Р°Р»РµР№.
+  Future<Recipe?> _find(String id) async {
+    try {
+      return await _recipes.getById(id);
+    } on NotFoundException {
+      return null;
+    }
+  }
+}
+
+// FILE: lib\features\today\today_screen.dart
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:meal_planner/core/app_routes.dart';
+import 'package:meal_planner/core/ui/empty_view.dart';
+import 'package:meal_planner/core/ui/error_messages.dart';
+import 'package:meal_planner/core/ui/error_view.dart';
+import 'package:meal_planner/core/ui/format_date.dart';
+import 'package:meal_planner/core/ui/loading_view.dart';
+import 'package:meal_planner/features/today/today_item.dart';
+import 'package:meal_planner/features/today/today_notifier.dart';
+import 'package:provider/provider.dart';
+
+class TodayScreen extends StatefulWidget {
+  const TodayScreen({super.key});
+
+  @override
+  State<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends State<TodayScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<TodayNotifier>().load());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<TodayNotifier>();
+    return Scaffold(
+      appBar: AppBar(title: Text('Today, ${formatDate(DateTime.now())}')),
+      body: _buildBody(state),
+    );
+  }
+
+  Widget _buildBody(TodayNotifier state) {
+    if (state.loading) return const LoadingView();
+    final error = state.error;
+    if (error != null) {
+      return ErrorView(message: messageFor(error), onRetry: state.load);
+    }
+    if (state.items.isEmpty) {
+      return const EmptyView(message: 'Nothing planned for today');
+    }
+    return ListView.builder(
+      itemCount: state.items.length,
+      itemBuilder: (context, index) => _buildItem(state.items[index]),
+    );
+  }
+
+  Widget _buildItem(TodayItem item) {
+    final recipe = item.recipe;
+    final details = item.details;
+    final entry = item.entry;
+    final base = '${entry.mealType} вЂў ${entry.servings} serv.';
+    return ListTile(
+      leading: Icon(
+        entry.done ? Icons.check_circle : Icons.radio_button_unchecked,
+      ),
+      title: Text(item.title),
+      subtitle: Text(details == null ? base : '$base\n$details'),
+      isThreeLine: details != null,
+      onTap: recipe == null
+          ? null
+          : () => Navigator.pushNamed(
+                context,
+                AppRoutes.recipeDetail,
+                arguments: recipe,
+              ),
+    );
+  }
+}
+
+// FILE: pubspec.yaml
+name: meal_planner
+description: "A new Flutter project."
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, like 1.2.43
+# followed by an optional build number separated by a +.
+# Both the version and the builder number may be overridden in flutter
+# build by specifying --build-name and --build-number, respectively.
+# In Android, build-name is used as versionName while build-number used as versionCode.
+# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
+# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
+# Read more about iOS versioning at
+# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+# In Windows, build-name is used as the major, minor, and patch parts
+# of the product and file versions while build-number is used as the build suffix.
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.4
+
+# Dependencies specify other packages that your package needs in order to work.
+# To automatically upgrade your package dependencies to the latest versions
+# consider running `flutter pub upgrade --major-versions`. Alternatively,
+# dependencies can be manually updated by changing the version numbers below to
+# the latest version available on pub.dev. To see which dependencies have newer
+# versions available, run `flutter pub outdated`.
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # The following adds the Cupertino Icons font to your application.
+  # Use with the CupertinoIcons class for iOS style icons.
+  cupertino_icons: ^1.0.8
+  provider: ^6.1.5+1
+  url_launcher: ^6.3.3
+  http: ^1.6.0
+  flutter_secure_storage: ^11.2.0
+  shared_preferences: ^2.5.6
+  path_provider: ^2.1.6
+  image_picker: ^1.2.4
+  permission_handler: ^13.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  # The "flutter_lints" package below contains a set of recommended lints to
+  # encourage good coding practices. The lint set provided by the package is
+  # activated in the `analysis_options.yaml` file located at the root of your
+  # package. See that file for information about deactivating specific lint
+  # rules and activating additional ones.
+  flutter_lints: ^6.0.0
+
+# For information on the generic Dart part of this file, see the
+# following page: https://dart.dev/tools/pub/pubspec
+
+# The following section is specific to Flutter packages.
+flutter:
+
+  # The following line ensures that the Material Icons font is
+  # included with your application, so that you can use the icons in
+  # the material Icons class.
+  uses-material-design: true
+
+  # To add assets to your application, add an assets section, like this:
+  # assets:
+  #   - images/a_dot_burr.jpeg
+  #   - images/a_dot_ham.jpeg
+
+  # An image asset can refer to one or more resolution-specific "variants", see
+  # https://flutter.dev/to/resolution-aware-images
+
+  # For details regarding adding assets from package dependencies, see
+  # https://flutter.dev/to/asset-from-package
+
+  # To add custom fonts to your application, add a fonts section here,
+  # in this "flutter" section. Each entry in this list should have a
+  # "family" key with the font family name, and a "fonts" key with a
+  # list giving the asset and other descriptors for the font. For
+  # example:
+  # fonts:
+  #   - family: Schyler
+  #     fonts:
+  #       - asset: fonts/Schyler-Regular.ttf
+  #       - asset: fonts/Schyler-Italic.ttf
+  #         style: italic
+  #   - family: Trajan Pro
+  #     fonts:
+  #       - asset: fonts/TrajanPro.ttf
+  #       - asset: fonts/TrajanPro_Bold.ttf
+  #         weight: 700
+  #
+  # For details regarding fonts from package dependencies,
+  # see https://flutter.dev/to/font-from-package

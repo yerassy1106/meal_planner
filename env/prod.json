@@ -1,0 +1,6 @@
+{
+  "ENV_NAME": "prod",
+  "APP_VERSION": "1.0.0",
+  "MEALDB_HOST": "www.themealdb.com",
+  "MOCKAPI_HOST": "6b18ff19024dcaf4a4c1b105.mockapi.io"
+}
