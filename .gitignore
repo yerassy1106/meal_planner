@@ -52,3 +52,8 @@ code_snapshot.txt
 hs_err_pid*.log
 
 code_snapshot.txt
+
+android/key.properties
+*.jks
+code_snapshot.txt
+hs_err_pid*.log
